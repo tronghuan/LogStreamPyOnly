@@ -13,12 +13,26 @@
         <div class="actions">
           <button id="btnQuick">Emit Quick Logs</button>
           <button id="btnRun">Emit Real-time Logs</button>
+          <button id="btnStartSim">Start N Jobs</button>
+          <button id="btnStopAll">Stop All</button>
           <label class="toggle">
             <input type="checkbox" id="autoScroll" checked />
             <span>Auto-scroll</span>
           </label>
+          <label class="toggle">
+            <input type="checkbox" id="pause" />
+            <span>Pause</span>
+          </label>
         </div>
       </header>
+
+      <section class="filters">
+        <label>Filter job:</label>
+        <select id="jobFilter">
+          <option value="__ALL__">All jobs</option>
+        </select>
+      </section>
+
       <div id="logContainer" class="log-container" aria-live="polite"></div>
     </div>
 
@@ -26,40 +40,108 @@
       const logContainer = document.getElementById('logContainer');
       const btnQuick = document.getElementById('btnQuick');
       const btnRun = document.getElementById('btnRun');
+      const btnStartSim = document.getElementById('btnStartSim');
+      const btnStopAll = document.getElementById('btnStopAll');
       const autoScroll = document.getElementById('autoScroll');
+      const pause = document.getElementById('pause');
+      const jobFilter = document.getElementById('jobFilter');
 
-      function appendLog(text) {
+      let knownJobs = new Set();
+      const maxLines = 5000; // ring buffer size
+
+      function hashColor(str) {
+        let h = 0;
+        for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+        const hue = h % 360;
+        return `hsl(${hue}, 70%, 60%)`;
+      }
+
+      function addJobOption(jobId) {
+        if (!jobId || knownJobs.has(jobId)) return;
+        knownJobs.add(jobId);
+        const opt = document.createElement('option');
+        opt.value = jobId;
+        opt.textContent = jobId;
+        jobFilter.appendChild(opt);
+      }
+
+      function appendRow(row) {
+        const selected = jobFilter.value;
+        if (selected !== '__ALL__' && row.job_id !== selected) return;
+
         const line = document.createElement('div');
-        line.className = 'log-line';
-        line.textContent = text; // safe text (no HTML injection), emoji supported
+        line.className = 'log-row';
+
+        const badge = document.createElement('span');
+        badge.className = 'job-badge';
+        badge.textContent = row.job_id || '—';
+        badge.style.background = row.job_id ? hashColor(row.job_id) : '#555';
+
+        const ts = document.createElement('span');
+        ts.className = 'ts';
+        ts.textContent = row.ts || '';
+
+        const level = document.createElement('span');
+        level.className = 'level ' + (row.level || 'INFO').toLowerCase();
+        level.textContent = row.level || '';
+
+        const step = document.createElement('span');
+        step.className = 'step';
+        step.textContent = row.step || '';
+
+        const msg = document.createElement('span');
+        msg.className = 'msg';
+        msg.textContent = row.msg || '';
+
+        line.appendChild(badge);
+        line.appendChild(ts);
+        line.appendChild(level);
+        line.appendChild(step);
+        line.appendChild(msg);
         logContainer.appendChild(line);
+
+        while (logContainer.children.length > maxLines) {
+          logContainer.removeChild(logContainer.firstChild);
+        }
+
         if (autoScroll.checked) {
           logContainer.scrollTop = logContainer.scrollHeight;
         }
       }
 
-      // WebSocket connection
+      function handleFrame(data) {
+        if (pause.checked) return;
+        let row = null;
+        try {
+          row = JSON.parse(data);
+        } catch {
+          row = { ts: new Date().toISOString(), level: 'INFO', msg: data };
+        }
+        if (row.job_id) addJobOption(row.job_id);
+        appendRow(row);
+      }
+
       const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${wsProto}://${location.host}/ws/logs`);
-      ws.onmessage = (e) => appendLog(e.data);
-      ws.onclose = () => appendLog('⚠️ WebSocket closed');
+      ws.onmessage = (e) => handleFrame(e.data);
+      ws.onclose = () => appendRow({ts:new Date().toISOString(), level:'WARN', msg:'WebSocket closed'});
 
       btnQuick.onclick = async () => {
-        try {
-          const res = await fetch('/demo/quick');
-          appendLog('➡️ Triggered /demo/quick');
-        } catch (e) {
-          appendLog('❌ Failed to call /demo/quick');
-        }
+        await fetch('/demo/quick');
+        appendRow({ ts:new Date().toISOString(), level:'INFO', msg:'➡️ Triggered /demo/quick' });
       };
-
       btnRun.onclick = async () => {
-        try {
-          const res = await fetch('/demo/run', { method: 'POST' });
-          appendLog('➡️ Triggered /demo/run');
-        } catch (e) {
-          appendLog('❌ Failed to call /demo/run');
-        }
+        await fetch('/demo/run', { method: 'POST' });
+        appendRow({ ts:new Date().toISOString(), level:'INFO', msg:'➡️ Triggered /demo/run' });
+      };
+      btnStartSim.onclick = async () => {
+        const q = new URLSearchParams({ jobs: 5, duration: 15, min_delay: 0.1, max_delay: 0.6, error_rate: 0.05 });
+        await fetch(`/simulate/start?${q.toString()}`, { method: 'POST' });
+        appendRow({ ts:new Date().toISOString(), level:'INFO', msg:'➡️ Start simulate 5 jobs (15s)' });
+      };
+      btnStopAll.onclick = async () => {
+        await fetch('/simulate/stop-all', { method: 'POST' });
+        appendRow({ ts:new Date().toISOString(), level:'INFO', msg:'🛑 Stop all jobs' });
       };
     </script>
   </body>
