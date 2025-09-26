@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>LogStream (Python only)</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <h1>LogStream (Python only)</h1>
+        <div class="actions">
+          <button id="btnQuick">Emit Quick Logs</button>
+          <button id="btnRun">Emit Real-time Logs</button>
+          <label class="toggle">
+            <input type="checkbox" id="autoScroll" checked />
+            <span>Auto-scroll</span>
+          </label>
+        </div>
+      </header>
+      <div id="logContainer" class="log-container" aria-live="polite"></div>
+    </div>
+
+    <script>
+      const logContainer = document.getElementById('logContainer');
+      const btnQuick = document.getElementById('btnQuick');
+      const btnRun = document.getElementById('btnRun');
+      const autoScroll = document.getElementById('autoScroll');
+
+      function appendLog(text) {
+        const line = document.createElement('div');
+        line.className = 'log-line';
+        line.textContent = text; // safe text (no HTML injection), emoji supported
+        logContainer.appendChild(line);
+        if (autoScroll.checked) {
+          logContainer.scrollTop = logContainer.scrollHeight;
+        }
+      }
+
+      // WebSocket connection
+      const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${wsProto}://${location.host}/ws/logs`);
+      ws.onmessage = (e) => appendLog(e.data);
+      ws.onclose = () => appendLog('⚠️ WebSocket closed');
+
+      btnQuick.onclick = async () => {
+        try {
+          const res = await fetch('/demo/quick');
+          appendLog('➡️ Triggered /demo/quick');
+        } catch (e) {
+          appendLog('❌ Failed to call /demo/quick');
+        }
+      };
+
+      btnRun.onclick = async () => {
+        try {
+          const res = await fetch('/demo/run', { method: 'POST' });
+          appendLog('➡️ Triggered /demo/run');
+        } catch (e) {
+          appendLog('❌ Failed to call /demo/run');
+        }
+      };
+    </script>
+  </body>
+</html>
